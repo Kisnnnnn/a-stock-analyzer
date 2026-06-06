@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>📈 AI A股分析助手</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #f0f2f5; color: #333; height: 100vh; display: flex; flex-direction: column; }
+  header { background: #fff; padding: 16px 24px; text-align: center; border-bottom: 1px solid #e0e0e0; }
+  header h1 { font-size: 20px; color: #1a1a1a; }
+  header span { font-size: 12px; color: #e53e3e; }
+  #chat { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 80%; padding: 12px 16px; border-radius: 16px; line-height: 1.6; word-break: break-word; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .user { align-self: flex-end; background: #e53e3e; color: #fff; }
+  .agent { align-self: flex-start; background: #fff; border: 1px solid #e5e5e5; }
+  .agent pre { background: #f5f5f5; padding: 10px 14px; border-radius: 8px; margin: 6px 0; font-size: 12px; overflow-x: auto; white-space: pre-wrap; }
+  .tool { align-self: flex-start; background: #fff7ed; border: 1px solid #fed7aa; font-size: 13px; max-width: 90%; box-shadow: none; }
+  .tool .label { color: #c2410c; font-weight: bold; }
+  .tool .json { color: #666; font-size: 12px; margin-top: 4px; }
+  footer { padding: 16px 20px; background: #fff; display: flex; gap: 10px; border-top: 1px solid #e0e0e0; }
+  footer input { flex: 1; padding: 12px 16px; border-radius: 24px; border: 1px solid #ddd; background: #f5f5f5; color: #333; font-size: 15px; outline: none; }
+  footer input:focus { border-color: #e53e3e; background: #fff; }
+  footer button { padding: 12px 24px; border-radius: 24px; border: none; background: #e53e3e; color: #fff; font-size: 15px; cursor: pointer; }
+  footer button:hover { background: #c53030; }
+  footer button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .disclaimer { text-align: center; padding: 8px; font-size: 11px; color: #999; background: #fafafa; border-top: 1px solid #f0f0f0; }
+  .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #e53e3e; border-top-color: transparent; border-radius: 50%; animation: spin .6s linear infinite; vertical-align: middle; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📈 AI A股分析助手</h1>
+  <span>分析建议 · 不直接交易 · 投资须谨慎</span>
+</header>
+
+<div id="chat"></div>
+
+<div class="disclaimer">⚠ 本工具仅提供数据分析，不构成投资建议。交易决策请自行判断。</div>
+
+<footer>
+  <input id="input" type="text" placeholder="试试：帮我分析一下茅台 / 查一下比亚迪的行情..." autofocus />
+  <button id="send">发送</button>
+</footer>
+
+<script>
+const chat = document.getElementById("chat");
+const input = document.getElementById("input");
+const sendBtn = document.getElementById("send");
+
+function addMsg(role, html) {
+  const div = document.createElement("div");
+  div.className = `msg ${role}`;
+  div.innerHTML = html;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+function addTool(name, args) {
+  addMsg("tool", `<span class="label">🔧 ${name}</span><div class="json">参数: ${JSON.stringify(args)}</div>`);
+}
+
+function addToolResult(text) {
+  addMsg("tool", `<span class="label">📦 数据返回</span><div class="json">${escapeHtml(text.slice(0, 600))}</div>`);
+}
+
+async function send() {
+  const msg = input.value.trim();
+  if (!msg) return;
+
+  addMsg("user", escapeHtml(msg));
+  input.value = "";
+  sendBtn.disabled = true;
+  sendBtn.innerHTML = '<span class="spinner"></span>思考中';
+
+  const agentDiv = addMsg("agent", '<span class="spinner"></span> Agent 分析中...');
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: msg }),
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let answerText = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        const data = JSON.parse(line.slice(6));
+
+        if (data.type === "tool_call") {
+          addTool(data.name, data.args);
+        } else if (data.type === "tool_result") {
+          addToolResult(data.content);
+        } else if (data.type === "answer") {
+          answerText = data.content;
+          agentDiv.innerHTML = formatMarkdown(answerText);
+        } else if (data.type === "error") {
+          agentDiv.textContent = "❌ " + data.content;
+        }
+      }
+    }
+  } catch (e) {
+    agentDiv.textContent = "❌ 连接失败: " + e.message;
+  }
+
+  sendBtn.disabled = false;
+  sendBtn.textContent = "发送";
+  input.focus();
+}
+
+function escapeHtml(text) {
+  const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function formatMarkdown(text) {
+  return escapeHtml(text)
+    .replace(/\*\*(.*?)\*\*/g, "<b>$1</b>")
+    .replace(/`(.*?)`/g, "<code>$1</code>")
+    .replace(/\n/g, "<br>");
+}
+
+sendBtn.addEventListener("click", send);
+input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+</script>
+
+</body>
+</html>

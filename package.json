@@ -1,0 +1,19 @@
+{
+  "name": "chaogu-agent",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "AI Agent A股分析助手 — 短线/波段/基本面，只分析不交易",
+  "scripts": {
+    "cli": "node cli.mjs",
+    "web": "node server.mjs"
+  },
+  "dependencies": {
+    "@langchain/core": "^0.3.0",
+    "@langchain/openai": "^0.3.0",
+    "@langchain/langgraph": "^0.2.0",
+    "dotenv": "^16.0.0",
+    "express": "^4.21.0",
+    "cors": "^2.8.5",
+    "zod": "^3.0.0"
+  }
+}
